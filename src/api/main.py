@@ -9,7 +9,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from src.modeling.similarity import find_similar_players
+from src.modeling.llm import generate_player_profile, generate_llm_similar_players
 from src.utils import PCA_FEATURE_COLUMNS, PCA_N_COMPONENTS
+from pydantic import BaseModel
 
 
 app = FastAPI(
@@ -40,6 +42,12 @@ AVAILABLE_SEASONS = [
 ]
 
 DEFAULT_SEASON = "2015-2016"
+
+class SearchRequest(BaseModel):
+    description: str
+    n_neighbors: int = 5
+    position_group: str | None = None
+    season: str = DEFAULT_SEASON
 
 
 def load_season_data(season):
@@ -168,6 +176,37 @@ def get_similar_players(
             detail=str(exc),
         )
 
+    results["teams"] = results["teams"].apply(
+        lambda value: value.tolist()
+        if isinstance(value, np.ndarray)
+        else value
+    )
+
+    return results.to_dict(orient="records")
+
+
+@app.post("/llm-discovery")
+def discover_players(request: SearchRequest):
+    season_data = get_season_data(request.season)
+    player_features = season_data["features"]
+
+    scaler = season_data["scaler"]
+    loadings = season_data["loadings"]
+    scores = season_data["scores"]
+    median_distance = season_data["metadata"]["pca"]["median_pairwise_distance"]
+
+    target_profile = generate_player_profile(request.description, player_features)
+
+    results = generate_llm_similar_players(
+        target_profile=target_profile, 
+        scaler=scaler, 
+        loadings=loadings, 
+        player_scores=scores, 
+        median_pairwise_distance=median_distance,
+        n_neighbors=request.n_neighbors,
+        position_group=request.position_group,
+    )
+    
     results["teams"] = results["teams"].apply(
         lambda value: value.tolist()
         if isinstance(value, np.ndarray)
