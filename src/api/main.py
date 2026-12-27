@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from src.modeling.similarity import find_similar_players
-from src.modeling.llm import generate_player_profile, generate_llm_similar_players
+from src.modeling.llm import llm_pipeline
 from src.utils import PCA_FEATURE_COLUMNS, PCA_N_COMPONENTS
 from pydantic import BaseModel
 
@@ -45,8 +45,6 @@ DEFAULT_SEASON = "2015-2016"
 
 class SearchRequest(BaseModel):
     description: str
-    n_neighbors: int = 5
-    position_group: str | None = None
     season: str = DEFAULT_SEASON
 
 
@@ -185,35 +183,15 @@ def get_similar_players(
     return results.to_dict(orient="records")
 
 
-@app.post("/llm-discovery")
-def discover_players(request: SearchRequest):
-    season_data = get_season_data(request.season)
-    player_features = season_data["features"]
-
-    scaler = season_data["scaler"]
-    loadings = season_data["loadings"]
-    scores = season_data["scores"]
-    median_distance = season_data["metadata"]["pca"]["median_pairwise_distance"]
-
-    target_profile = generate_player_profile(request.description, player_features)
-
-    results = generate_llm_similar_players(
-        target_profile=target_profile, 
-        scaler=scaler, 
-        loadings=loadings, 
-        player_scores=scores, 
-        median_pairwise_distance=median_distance,
-        n_neighbors=request.n_neighbors,
-        position_group=request.position_group,
+@app.post("/llm-query-plan")
+def llm_query_plan(request: SearchRequest):
+    player_percentiles = get_season_data(request.season)["percentiles"]
+    result = llm_pipeline(
+        description=request.description,
+        percentile_features=player_percentiles
     )
     
-    results["teams"] = results["teams"].apply(
-        lambda value: value.tolist()
-        if isinstance(value, np.ndarray)
-        else value
-    )
-
-    return results.to_dict(orient="records")
+    return result
 
 
 @app.get("/players/{player_name}/feature_differences")
